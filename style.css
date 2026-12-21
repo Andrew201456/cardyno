@@ -40,3 +40,5 @@ aside{position:fixed;inset:0;display:grid;place-content:center;background:#090a0
 aside img{width:92px;margin:auto}
 @keyframes hide{to{opacity:0;visibility:hidden}}
 @media(prefers-reduced-motion:reduce){aside{display:none}section{animation:none}}
+
+#build-label{margin-left:12px;color:var(--muted);font-size:10px;font-style:normal;letter-spacing:.04em;white-space:nowrap}.running #live p{font-size:1.2rem}
