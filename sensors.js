@@ -72,10 +72,13 @@ export class Recorder{
     this.hz=f.length>1?(f.length-1)/(f.at(-1).t-f[0].t):0
     this.good=f.length>=(this.phase==='record'?2:3)&&f.every(p=>Number.isFinite(p.v)&&p.acc<=18)&&t-this.last.t<1.6&&this.hz>.61&&this.rate>=15
       &&(this.gyro||this.angle?.t>t-1)
-    this.still=this.good&&this.last.v<.5&&m.every(p=>Math.abs(p.tilt)<1.9&&Math.abs(p.z)<.65&&p.spin<5)
+    this.stationary=this.good&&this.last.v<.5
+    this.stable=m.length>0&&m.filter(p=>Math.abs(p.z)<.65&&Math.abs(p.x)<.65&&(p.spin==null||p.spin<5)).length/m.length>=.95
+    this.aligned=m.length>0&&Math.abs(mean(m.map(p=>p.tilt)))<3.4
+    this.still=this.stationary&&this.stable&&this.aligned
     if(this.phase==='cal'){
       if(!this.still)this.since=t
-      if(t-this.since>=3){
+      if(this.still&&t-this.since>=3){
         this.bias=mean(m.map(p=>p.z));this.base=this.angle
         this.phase='gear'
       }
