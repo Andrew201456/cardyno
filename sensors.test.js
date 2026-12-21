@@ -18,25 +18,28 @@ async function fixture(fn,opts={}){
   clock(t)
   r.onGPS({timestamp:(base+t)*1000,coords:{speed:v,accuracy,latitude:38+d/111195,longitude:21}})
  }
- const motion=(from,to,z=0,tilt=1)=>{
+ const motion=(from,to,z=0,tilt=0,spin=0)=>{
+  const a={x:0,y:-z*Math.sin(tilt),z:z*Math.cos(tilt)}
+  const g={x:0,y:9.81*Math.cos(tilt),z:9.81*Math.sin(tilt)}
   for(let i=from*60;i<to*60;i++)
-   r.motion.push({t:base+i/60,x:0,z,tilt,spin:0,turn:0})
+   r.onMotion({timeStamp:(base+i/60)*1000,acceleration:a,
+    accelerationIncludingGravity:{x:a.x+g.x,y:a.y+g.y,z:a.z+g.z},rotationRate:{alpha:0,beta:spin,gamma:0}})
  }
- const park=({speed=null,d=0,tilt=1}={})=>{
+ const park=({speed=null,d=0,tilt=0,spin=0}={})=>{
   for(let t=0;t<=3;t++)gps(t,speed,d*t)
-  motion(1,3,0,tilt)
+  motion(1,3,0,tilt,spin)
   clock(3)
   r.tick()
  }
  try{await fn({r,run,done,clock,gps,motion,park})}finally{Date.now=original}
 }
-test('rolling run arms with absent parked speed and measures using only actual readings',()=>fixture(async({r,run,done,gps,motion,park})=>{
- park()
+for(const tilt of [0,Math.PI*.3,Math.PI*.5])test('full rolling run without parked speed at tilt '+tilt,()=>fixture(async({r,run,done,gps,motion,park})=>{
+ park({tilt})
  assert.equal(r.phase,'ready')
  assert.equal(r.arm(car,run),true)
  gps(4,null)
  assert.equal(r.phase,'armed')
- motion(4,13,2)
+ motion(4,13,2,tilt)
  for(let t=5;t<=12;t++){
   const n=t-5
   gps(t,8+2*n,8*n+n*n)
@@ -64,12 +67,12 @@ test('loss of speed once recording begins rejects the run',()=>fixture(async({r,
  gps(6,null)
  assert.match((await done).error,/Απώλεια ταχύτητας/)
 }))
-test('motion, displacement, bad mounting, and stale GPS each block arming',()=>fixture(async({r,run,clock,park})=>{
+test('motion, displacement, rotating mount and stale GPS each block arming',()=>fixture(async({r,run,clock,park})=>{
  park({speed:1})
  assert.equal(r.arm(car,run),false)
  r.fixes=[];r.motion=[];park({d:4})
  assert.equal(r.arm(car,run),false)
- r.fixes=[];r.motion=[];park({tilt:6})
+ r.fixes=[];r.motion=[];park({spin:8})
  assert.equal(r.arm(car,run),false)
  r.fixes=[];r.motion=[];park();clock(7)
  assert.equal(r.arm(car,run),false)
