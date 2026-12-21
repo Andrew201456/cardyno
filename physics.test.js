@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {power,mass,rpm,fuse,slope,analyze} from './physics.js'
+import {power,mass,rpm,fuse,slope,analyze,displayRun} from './physics.js'
 const c={weight:900,driver:80,load:20,rot:0,loss:20,cd:0,area:2,crr:0,roll:2000,gears:'3 2 1',final:4,limit:8000}
 const e={pressure:1013.25,temp:15,wind:0,grade:0,gear:3,lock:true,from:36,to:72}
 const close=(a,b,tol=1e-6)=>assert.ok(Math.abs(a-b)<tol,a+' vs '+b)
@@ -69,4 +69,14 @@ test('recurring brief vibrations are not smoothed into a valid run',()=>{
  const [f,m]=data()
  for(let i=100;i<134;i+=5)m[i].x=5
  assert.throws(()=>analyze(c,e,f,m),/επαναλαμβανόμενα/)
+})
+
+test('historical GPS-only power is hidden without mutating its saved timestamp or duration',()=>{
+ const old={source:'gps',id:'a',date:123,duration:5.2,best:{ps:300},torque:{nm:500},curve:[4],maxG:3,perTon:200,uncertainty:null,notes:'kept'}
+ const shown=displayRun(old)
+ assert.deepEqual([shown.id,shown.date,shown.duration,shown.notes],['a',123,5.2,'kept'])
+ for(const key of ['best','torque','curve','maxG','perTon','uncertainty'])assert.ok(!(key in shown))
+ assert.equal(old.best.ps,300)
+ const nonGPS={best:{ps:90},duration:4}
+ assert.equal(displayRun(nonGPS),nonGPS)
 })

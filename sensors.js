@@ -8,8 +8,8 @@ const atSpeed=(a,b,v)=>{
 
 export class Recorder{
   phase='armed';closed=false;points=[];distance=0
-  constructor(update,finish,env,car){
-    this.update=update;this.finish=finish;this.env=env;this.car=car
+  constructor(update,finish,env){
+    this.update=update;this.finish=finish;this.env=env
   }
   open(){
     if(!navigator.geolocation)return this.abort('Η συσκευή δεν παρέχει GPS.')
@@ -67,7 +67,7 @@ export class Recorder{
       if(this.closed)return
       this.update(this)
       try{
-        const result=analyzeGPS(this.car,this.env,this.points,this.maxGap)
+        const result=analyzeGPS(this.env,this.points,this.maxGap)
         this.close();this.finish(result)
       }catch(err){this.abort(err.message)}
     },Math.max(0,800-(Date.now()-this.startedAt)))

@@ -1,8 +1,8 @@
 import {Recorder} from './sensors.js'
-import {mass,mean,ratios,rpm} from './physics.js'
+import {mass,mean,ratios,displayRun} from './physics.js'
 import {chart} from './chart.js'
 const $=s=>document.querySelector(s)
-$('#offline').insertAdjacentHTML('beforebegin','<small id="build-label">GPS v1</small>')
+$('#offline').insertAdjacentHTML('beforebegin','<small id="build-label">GPS v2</small>')
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const n=(x,d=1)=>Number.isFinite(x)?x.toFixed(d):'—'
 const name=c=>esc(c.make+' '+c.model)
@@ -38,7 +38,7 @@ request.onerror=()=>alert('Χρειάζεται διαθέσιμο IndexedDB. Ά
 request.onsuccess=async()=>{
  db=request.result
  cars=await storage('cars','getAll')
- runs=(await storage('runs','getAll')).sort((a,b)=>b.date-a.date)
+ runs=(await storage('runs','getAll')).map(displayRun).sort((a,b)=>b.date-a.date)
  car=cars.find(c=>c.id===localStorage.active)||cars[0]
  if(!car)newCar()
  else go(0)
@@ -66,11 +66,11 @@ function gauge(value,limit,detail){
  </g></svg><div><small>${detail}</small><strong id="digits">${n(value,0)}</strong><i>${detail==='RPM'?'ΕΚΤΙΜΗΣΗ':'PS'}</i></div></div>`
 }
 function home(){
- const list=mine().filter(r=>r.best),r=list[0]
- render(heading('01   /   OVERVIEW','Πίνακας οργάνων')+selector()+box(gauge(r?.best.ps,Math.max(car.stock*1.25,r?.best.ps||0),'ΤΕΛΕΥΤΑΙΟ RUN')+
- '<div class="grid">'+metric('Ροπή',n(r?.torque.nm),'Nm')+metric('Ρεκόρ',list.length?n(Math.max(...list.map(r=>r.best.ps))):'—','PS')+'</div>')+
+ const list=mine(),latest=list.find(r=>r.source==='gps')
+ render(heading('01   /   OVERVIEW','Πίνακας οργάνων')+selector()+
+ (latest?box(row('Τελευταίος χρόνος GPS · '+interval(latest.e),n(latest.duration,2)+' s')):'')+
  button('Έναρξη Dyno  ›','go:2','primary')+button('Μέτρηση επιδόσεων','go:3')+
- box(row('Συνολική μάζα',mass(car)+' kg')+row('Μετρήσεις',mine().length)+'<p>Εκτιμήσεις στο καταγεγραμμένο εύρος. Μόνο σε κλειστή πίστα.</p>')+
+ box(row('Μετρήσεις',list.length)+'<p>Οι νέες μετρήσεις GPS δείχνουν ενδεικτικό χρόνο, όχι ιπποδύναμη. Μόνο σε κλειστή πίστα.</p>')+
  button('Εγκατάσταση εφαρμογής','install'))
 }
 const steps=[
@@ -102,14 +102,10 @@ function garage(){
 const presets=['0–60','0–100','60–100','80–120','100–200','400 m','¼ mile','Προσαρμογή']
 function setup(test){
  perf=test
- render(heading(test?'04   /   PERFORMANCE':'03   /   DYNO',test?'Χρόνος με GPS':'Dyno με GPS')+selector()+
+ render(heading(test?'04   /   PERFORMANCE':'03   /   DYNO',test?'Χρόνος με GPS':'Dyno · Χρόνος GPS')+selector()+
  `<form>${box((test?field(['preset','Δοκιμή · km/h',presets]):'')+
  '<div id="range">'+grid([['from','Αρχή · km/h',test?0:1,400],['to','Τέλος · km/h',1,450]],{from:test?60:40,to:test?100:90})+'</div>'+
  '<p>Πάτησε «Έναρξη» σταματημένος σε κλειστή πίστα. Η εγγραφή ξεκινά και σταματά μόνη της στα όρια που έβαλες.</p>')}
- ${test?'':`<details><summary>Προαιρετικές ρυθμίσεις</summary>${box(
- field(['gear','Σταθερή σχέση',ratios(car).map((_,i)=>i+1)])+
- check('lock','Εκτίμηση RPM και ροπής από τη σταθερή σχέση')+
- grid([['temp','Θερμοκρασία · °C',-50,65],['pressure','Τοπική πίεση · hPa',500,1100],['wind','Άνεμος · km/h',-100,100],['grade','Κλίση · %',-15,15]],{temp:20,pressure:1013.25,wind:0,grade:0}))}</details>`}
  <button class="primary">Έναρξη</button></form>`)
  if(test){
   const change=()=>{
@@ -119,15 +115,14 @@ function setup(test){
   $('[name=preset]').onchange=change;change()
  }
  $('form').onsubmit=ev=>{
-  ev.preventDefault();env={weather:'Συνθήκες',temp:20,pressure:1013.25,wind:0,grade:0,...read(ev.target),perf,lock:!!$('#lock')?.checked}
-  env.gear=+env.gear||1
+  ev.preventDefault();env={...read(ev.target),perf}
   if(test&&env.preset!==presets.at(-1)){
    const i=presets.indexOf(env.preset)
    if(i>=5)Object.assign(env,{from:0,metres:i===5?400:402.336})
    else [env.from,env.to]=env.preset.split('–').map(Number)
   }
   if(!env.metres&&env.to<=env.from)return alert('Η τελική ταχύτητα πρέπει να είναι πάνω από την αρχική.')
-  rec=new Recorder(status,finish,env,car)
+  rec=new Recorder(status,finish,env)
   status(rec);rec.open()
  }
 }
@@ -185,11 +180,11 @@ function results(){
  ${row('Μέγιστη ροπή',n(r.torque.nm)+' Nm')}${row('RPM ισχύος / ροπής',n(b.rev,0)+' / '+n(r.torque.rev,0))}
  ${row('Επιτάχυνση',n(r.maxG,2)+' G')}${row('Ισχύς / βάρος',n(r.perTon)+' PS/t')}
  ${row('Εργοστασιακά '+r.car.stock+' PS',delta(b.ps,r.car.stock))}
- ${r.source==='gps'?'<p>Ενδεικτική ισχύς από ταχύτητα GPS. Δεν είναι μέτρηση δυναμομέτρου.</p>':row('Ευαισθησία ισχύος','+'+n(r.uncertainty)+' PS')}
+ ${row('Ευαισθησία ισχύος','+'+n(r.uncertainty)+' PS')}
  ${r.source!=='gps'?`<details><summary>Αβεβαιότητα εκτίμησης</summary><p>Μεταβολή με ταυτόχρονη αύξηση μάζας 2%, κλίσης 1 μονάδα %, απωλειών 3 μονάδες %, Cd 10%, Crr 0,003, ανέμου 5 km/h, ταχύτητας 0,3 m/s και επιτάχυνσης ${n(Math.max(.2,r.error),2)} m/s². Πρόκειται για σενάριο ευαισθησίας χωρίς στατιστική κάλυψη. Οι κορυφές αφορούν μόνο το διάστημα δοκιμής. Οι RPM εκτιμώνται από τη μετάδοση.</p></details>`:''}</section>
  <section class="plot"><canvas></canvas><div id="tools">${['−','+','raw','PNG','PDF','CSV'].map(x=>'<button data-op="'+x+'">'+(x==='raw'?'Raw':x)+'</button>').join('')}</div>
  <p>Άγγιξε για τιμές, σύρε μετά το zoom. ${view.every(q=>q.best.rev)?'':'Χωρίς βέβαιη σχέση προβάλλεται μόνο ισχύς ως προς ταχύτητα.'}</p></section>`:'')+
- box(row('Εκτ. χρόνος',n(r.duration,2)+' s')+row('Ποιότητα',r.quality)+row(r.source==='gps'?'Ελάχιστος ρυθμός GPS':'GPS',n(r.hz)+' Hz')+row(r.source==='gps'?'Μεγαλύτερο κενό GPS':'Βήμα χρόνου GPS',n(r.secondsError,2)+' s')+(r.source==='gps'?'':row('Απόκλιση IMU RMS',n(r.error,2)+' m/s²'))+row(e.weather,e.temp+' °C')+
+ box(row('Εκτ. χρόνος',n(r.duration,2)+' s')+row('Ποιότητα',r.quality)+row(r.source==='gps'?'Ελάχιστος ρυθμός GPS':'GPS',n(r.hz)+' Hz')+row(r.source==='gps'?'Μεγαλύτερο κενό GPS':'Βήμα χρόνου GPS',n(r.secondsError,2)+' s')+(r.source==='gps'?'':row('Απόκλιση IMU RMS',n(r.error,2)+' m/s²'))+(r.source==='gps'?'':row(e.weather,e.temp+' °C'))+
  (b?row('Κλίση '+(e.estimatedGrade?'GPS':'εισαγωγής'),n(e.grade,2)+'%')+row(e.pressure+' hPa',e.wind+' km/h')+row('Σχέση',e.gear):'<p>'+esc(r.powerUnavailable||'Εκτίμηση με παρεμβολή των ενδείξεων GPS.')+'</p>'))+
  comparison+box('<label>Σημειώσεις<textarea maxlength="800">'+esc(r.notes)+'</textarea></label>'+button('Αποθήκευση','notes'))+
  button('Ιστορικό','go:4','primary')+button('Διαγραφή μέτρησης','delete'))
@@ -212,7 +207,7 @@ document.onclick=async ev=>{
   case 'back':Object.assign(draft,read($('form')));step--;wizard();break
   case 'compare':
    view=mine().filter(r=>document.getElementById(r.id)?.checked)
-   if(view.length<2||view.some(q=>q.e.perf!==view[0].e.perf||!!q.best!==!!view[0].best||interval(q.e)!==interval(view[0].e)||q.e.gear!==view[0].e.gear))return alert('Επίλεξε τουλάχιστον δύο δοκιμές ίδιου τύπου, διαστήματος και σχέσης.')
+   if(view.length<2||view.some(q=>q.source!==view[0].source||q.e.perf!==view[0].e.perf||!!q.best!==!!view[0].best||interval(q.e)!==interval(view[0].e)||q.e.gear!==view[0].e.gear))return alert('Επίλεξε τουλάχιστον δύο δοκιμές ίδιου τύπου, διαστήματος και σχέσης.')
    results();break
   case 'show':view=[runs.find(r=>r.id===id)];results();break
   case 'notes':view[0].notes=$('textarea').value;await storage('runs','put',view[0]);ev.target.textContent='Αποθηκεύτηκε ✓';break

@@ -1,13 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Recorder} from './sensors.js'
-const car={weight:900,driver:80,load:20,rot:0,loss:20,cd:0,area:2,crr:0,roll:2000,gears:'3 2 1',final:4}
 const env={from:40,to:90,pressure:1013.25,temp:20,wind:0,grade:0,gear:3,lock:true}
 const setup=(e={})=>{
  let finish
  const done=new Promise(resolve=>{finish=resolve})
  const phases=[]
- const r=new Recorder(rec=>phases.push(rec.phase),(result,error)=>finish({result,error}),{...env,...e},car)
+ const r=new Recorder(rec=>phases.push(rec.phase),(result,error)=>finish({result,error}),{...env,...e})
  const gps=(t,kmh)=>r.onGPS({coords:{speed:kmh===null?null:kmh/3.6,accuracy:2},timestamp:1_800_000_000_000+t*1000})
  return {r,gps,phases,done}
 }
@@ -24,7 +23,8 @@ test('40–90 starts exactly on the lower crossing, finishes on upper and ignore
  assert.equal(result.duration,5)
  assert.equal(result.secondsError,2)
  assert.equal(result.source,'gps')
- assert.ok(result.best.ps>0)
+ assert.equal(result.best,undefined)
+ assert.equal(result.torque,undefined)
 })
 test('already above the threshold never starts an incomplete run',()=>{
  const {r,gps}=setup()

@@ -142,24 +142,18 @@ export function analyze(c,env,fixes,motion){
 
 // GPS-only mode: no IMU, no fabricated speed samples. Boundary interpolation
 // gives indicative timing without requiring high-frequency GNSS.
-export function analyzeGPS(c,env,points,maxGap){
+const gpsPowerUnavailable='Το GPS του κινητού δίνει ενδεικτικό χρόνο, όχι αξιόπιστη ιπποδύναμη ή ροπή.'
+export function analyzeGPS(env,points,maxGap){
   const duration=points.at(-1).t-points[0].t
   check(duration>0,'Δεν καταγράφηκαν και τα δύο όρια ταχύτητας.')
   const hz=maxGap>0?1/maxGap:(points.length-1)/duration
-  const result={e:{...env,auto:false,estimatedGrade:false},source:'gps',quality:'Ενδεικτική · GPS μόνο',
-    duration,hz,secondsError:maxGap||duration,error:null}
-  if(env.perf)return result
-  if(points.length<3||!Number.isFinite(c?.weight)||c.weight<=0){
-    return {...result,powerUnavailable:'Ο χρόνος καταγράφηκε. Δεν υπάρχουν αρκετά δείγματα GPS για εκτίμηση ισχύος.'}
-  }
-  const curve=points.map((p,i)=>{
-    const l=points[Math.max(0,i-1)],r=points[Math.min(points.length-1,i+1)]
-    const a=(r.v-l.v)/(r.t-l.t)
-    return {t:p.t-points[0].t,v:p.v,a,raw:a,...power(c,env,p.v,a)}
-  }).filter(p=>[p.ps,p.a].every(Number.isFinite))
-  const positive=curve.filter(p=>p.ps>0)
-  if(positive.length<2)return {...result,powerUnavailable:'Χρόνος GPS διαθέσιμος, χωρίς αρκετά δείγματα για εκτίμηση ισχύος.'}
-  const peak=key=>positive.reduce((p,q)=>p[key]>q[key]?p:q)
-  const best=peak('ps'),torque=peak('nm')
-  return {...result,curve,best,torque,maxG:peak('a').a/g,perTon:best.ps*1000/mass(c),uncertainty:null}
+  return {e:{...env},source:'gps',quality:'Ενδεικτική · GPS μόνο',
+    duration,hz,secondsError:maxGap||duration,error:null,powerUnavailable:gpsPowerUnavailable}
+}
+
+// Keep existing records intact on disk; do not present GPS-only v1 peaks as dyno data.
+export function displayRun(run){
+  if(run.source!=='gps')return run
+  const {best,torque,curve,perTon,maxG,uncertainty,...timing}=run
+  return {...timing,powerUnavailable:gpsPowerUnavailable}
 }
