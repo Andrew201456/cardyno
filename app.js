@@ -146,9 +146,10 @@ function status(r){
  $('#live').innerHTML=row('GPS · '+n(r.hz)+' Hz',n(f?.acc)+' m')+
  row('Ταχύτητα',n(f?.v==null?null:f.v*3.6)+' km/h')+
  row('Επιταχυνσιόμετρο',n(r.rate,0)+' Hz')+row('Γυροσκόπιο / Προσανατολισμός',(r.gyro?'✓':'—')+' / '+(r.angle?'✓':'—'))+
- row('GPS + IMU',r.good?'Έτοιμο':'Αναμονή')+
- (['check','cal','gear'].includes(p)?row('Ακινησία',!r.good?'Αναμονή αισθητήρων':!r.stationary?'Σταμάτησε το όχημα':!r.aligned?'Στερέωσε το κινητό κατακόρυφα':!r.stable?'Αναμονή σταθεροποίησης':p==='cal'?n(Math.max(0,3-Date.now()/1000+r.since))+' s':'Έτοιμο'):'')+
- (!r.good?'<p>Απαιτούνται ταχύτητα GPS, ακρίβεια ≤18 m, κίνηση ≥15 Hz και γυροσκόπιο ή προσανατολισμός. Αν λείπουν, έλεγξε δικαιώματα και συμβατότητα.</p>':'')+
+ row('GPS + IMU',p==='cal'?(r.calIssue||'Έτοιμο για βαθμονόμηση'):(r.readyIssue||'Έτοιμο'))+
+ (['cal','gear'].includes(p)?row('Ακινησία',(p==='cal'?r.calIssue:r.readyIssue)||
+  (p==='gear'&&!r.stationary?'Σταμάτησε το όχημα':!r.aligned?'Στερέωσε το κινητό κατακόρυφα':!r.stable?'Αναμονή σταθεροποίησης':
+   p==='gear'?'Έτοιμο':r.since==null?'Έναρξη…':Date.now()/1000-r.since>=3?'Επιβεβαίωση GPS…':n(Math.max(0,3-Date.now()/1000+r.since))+' s')):'')+
  (!r.lock?'<p>Χωρίς κλείδωμα αφύπνισης. Απενεργοποίησε την αυτόματη αναστολή πριν την εκκίνηση.</p>':'')
  if($('#digits')){
   const v=r.liveRPM()
@@ -156,7 +157,7 @@ function status(r){
  }
  if($('#revs'))$('#revs').textContent='Εύρος εκτίμησης '+[env.from,env.to].map(v=>n(rpm(car,+$('[name=gear]').value,v/3.6),0)).join(' – ')+' RPM'
  const b=$('.primary')
- if(b)b.disabled=p==='check'?!r.good:!r.still
+ if(b)b.disabled=p==='check'?false:!r.still
 }
 async function finish(result,error){
  rec=null;document.body.classList.remove('running')

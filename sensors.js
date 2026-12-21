@@ -70,23 +70,52 @@ export class Recorder{
     const t=now(),m=this.motion.filter(p=>p.t>t-2),f=this.fixes.slice(-4)
     this.last=f.at(-1);this.rate=m.length/2;this.gyro=m.at(-1)?.spin!=null
     this.hz=f.length>1?(f.length-1)/(f.at(-1).t-f[0].t):0
-    this.good=f.length>=(this.phase==='record'?2:3)&&f.every(p=>Number.isFinite(p.v)&&p.acc<=18)&&t-this.last.t<1.6&&this.hz>.61&&this.rate>=15
-      &&(this.gyro||this.angle?.t>t-1)
+    const speedOK=p=>Number.isFinite(p?.v)&&p.v>=0
+    const accuracyOK=p=>Number.isFinite(p?.acc)&&p.acc>=0&&p.acc<=18
+    const age=t-(this.last?.t??-Infinity)
+    const imuReady=this.rate>=15&&(this.gyro||this.angle?.t>t-1)
+    this.readyIssue=!this.last?'Δεν έχει φτάσει σήμα GPS':
+      age>=1.6?'Το τελευταίο δείγμα GPS είναι παλιό':
+      !speedOK(this.last)?'Το GPS δεν δίνει ταχύτητα':
+      !accuracyOK(this.last)?'Ακρίβεια GPS πάνω από 18 m ή άγνωστη':
+      f.length<(this.phase==='record'?2:3)||this.hz<=.61?'Αργές ενημερώσεις GPS':
+      !f.every(p=>speedOK(p)&&accuracyOK(p))?'Αναμονή για συνεχόμενα έγκυρα δείγματα GPS':
+      !imuReady?'Αναμονή για επιταχυνσιόμετρο ή προσανατολισμό':''
+    this.good=!this.readyIssue
     this.stationary=this.good&&this.last.v<.5
+
+    // Calibration measures stationary sensor bias, not a moving run. Allow
+    // delayed updates and isolated missing speed, never treat missing as zero.
+    const recent=this.fixes.filter(p=>p.t>t-4.5)
+    const calm=recent.filter(p=>speedOK(p)&&accuracyOK(p)&&p.v<.5)
+    this.calIssue=!imuReady?'Αναμονή για επιταχυνσιόμετρο ή προσανατολισμό':
+      age>=2.5?'Αναμονή για νέο δείγμα GPS':
+      recent.some(p=>speedOK(p)&&p.v>=.5)?'Σταμάτησε το όχημα':
+      !accuracyOK(this.last)?'Ακρίβεια GPS πάνω από 18 m ή άγνωστη':
+      calm.length<2||t-calm.at(-1).t>=2.5?'Αναμονή για έγκυρες ενδείξεις μηδενικής ταχύτητας GPS':''
     this.stable=m.length>0&&m.filter(p=>Math.abs(p.z)<.65&&Math.abs(p.x)<.65&&(p.spin==null||p.spin<5)).length/m.length>=.95
     this.aligned=m.length>0&&Math.abs(mean(m.map(p=>p.tilt)))<3.4
     this.still=this.stationary&&this.stable&&this.aligned
     if(this.phase==='cal'){
-      if(!this.still)this.since=t
-      if(this.still&&t-this.since>=3){
-        this.bias=mean(m.map(p=>p.z));this.base=this.angle
-        this.phase='gear'
+      const ready=!this.calIssue&&this.aligned&&this.stable
+      if(!ready){this.since=null;this.calCount=0;this.calLast=null}
+      else{
+        this.since??=t
+        // Count only new low-speed GPS measurements collected during calibration.
+        if(calm.at(-1).t>=this.since&&calm.at(-1).t!==this.calLast){
+          this.calLast=calm.at(-1).t
+          this.calCount++
+        }
+        if(t-this.since>=3&&this.calCount>=2&&this.calLast===this.last.t){
+          this.bias=mean(m.map(p=>p.z));this.base=this.angle
+          this.phase='gear'
+        }
       }
     }
     if(['armed','record'].includes(this.phase)&&(!this.good||t-this.armedAt>180))return this.abort('Λήξη χρόνου ή ανεπαρκής ροή αισθητήρων')
     this.update(this)
   }
-  calibrate(){this.phase='cal';this.since=now()}
+  calibrate(){this.phase='cal';this.since=null;this.calCount=0;this.calLast=null}
   arm(c,e){
     if(!this.still)return this.abort('Η όπλιση απαιτεί ακινησία και καλό GPS')
     this.car=c;this.env=e;this.armedAt=now();this.phase='armed'
