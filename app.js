@@ -50,7 +50,7 @@ function render(html){
  scrollTo(0,0)
 }
 function go(p){
- rec?.close();rec=null;page=p
+ rec?.close();rec=null;page=p;showUpdate()
  if(!car&&p!==1)return newCar()
  ;[home,garage,()=>setup(false),()=>setup(true),historyPage][p]()
 }
@@ -106,7 +106,7 @@ function setup(test){
  '<div id="range">'+grid([['from','Αρχή · km/h',test?0:5,400],['to','Τέλος · km/h',1,450]],test?{}:{from:40,to:90})+'</div>'+
  '<p>Μόνο σε κλειστή πίστα με επαρκή χώρο ακινητοποίησης. Σταμάτησε με ασφάλεια αν χρειαστεί. Καμία επαφή με την οθόνη εν κινήσει.</p>')}
  ${box('<h2>Συνθήκες πίστας</h2>'+grid([['temp','Θερμοκρασία · °C',-50,65],['weather','Συνθήκες',['Στεγνό','Υγρασία','Βρεγμένο','Άλλο']],...(test?[]:[['pressure','Τοπική πίεση · hPa',500,1100],['wind','Αντίθετος άνεμος · km/h',-100,100],['grade','Κλίση ανόδου · %',-15,15]])],{temp:20,pressure:1013.25,wind:0,grade:0})+(test?'':check('auto','Κλίση GPS όταν επαρκούν τα υψόμετρα'))+'<p>Επιβεβαίωσε τις προεπιλογές. Αρνητικές τιμές για ούριο άνεμο ή κατηφόρα.</p>')}
- <button class="primary">Έλεγχος αισθητήρων</button></form>`)
+ <button class="primary">Προετοιμασία run</button></form>`)
  if(test){
   const change=()=>{
    $('#range').hidden=$('[name=preset]').value!==presets.at(-1)
@@ -122,23 +122,24 @@ function setup(test){
    else [env.from,env.to]=env.preset.split('–').map(Number)
   }
   if(!env.metres&&env.to<=env.from)return alert('Έλεγξε το διάστημα.')
-  rec=new Recorder(status,finish)
+  rec=new Recorder(status,finish,env)
   status(rec);rec.open()
  }
 }
 let lastPhase
 function status(r){
  if(r!==rec)return
+ showUpdate()
  const p=r.phase
  if(p!==lastPhase||!$('#live')){
   lastPhase=p
-  const titles={check:'Έλεγχος αισθητήρων',cal:'Βαθμονόμηση',gear:perf?'Επιβεβαίωση':'Σχέση κιβωτίου',armed:'Έτοιμο για εκκίνηση',record:'Καταγραφή',process:'Επεξεργασία'}
+  const titles={ready:'Προετοιμασία run',armed:'Έτοιμο για εκκίνηση',record:'Καταγραφή',process:'Επεξεργασία'}
   const running=['record','armed','process'].includes(p)
   render(heading('LIVE   /   '+(perf?'PERFORMANCE':'DYNO'),titles[p])+
   (running?(!perf&&env.lock?gauge(null,car.limit,'RPM'):'')+'<p>Αυτόματη έναρξη και λήξη. Κράτησε την προσοχή σου στην πίστα.</p>':
   '<p>Σε στάση, με σταθερή βάση, οθόνη κατακόρυφη και στραμμένη προς το πίσω μέρος του οχήματος. Κράτησε ανοιχτή την εφαρμογή.</p>')+
   '<section id="live"></section>'+
-  (p==='check'?button('Βαθμονόμηση','cal','primary'):p==='gear'?box((perf?'':field(['gear','Σταθερή σχέση',ratios(car).map((_,i)=>i+1)])+check('lock','Σταθερή σχέση χωρίς ολίσθηση και αξιόπιστη μετάδοση. Ενεργοποίηση RPM και Nm.')+'<p id="revs"></p>')+check('safe','Βρίσκομαι σε ελεγχόμενο χώρο. Θα περάσω το διάστημα χωρίς χειρισμό κινητού.')+button('Όπλιση','arm','primary')):'')+
+  (p==='ready'?box((perf?'':field(['gear','Σταθερή σχέση',ratios(car).map((_,i)=>i+1)])+check('lock','Σταθερή σχέση χωρίς ολίσθηση και αξιόπιστη μετάδοση. Ενεργοποίηση RPM και Nm.')+'<p id="revs"></p>')+check('safe','Είμαι σταματημένος σε κλειστή πίστα, με το κινητό στη βάση. Δεν θα το χειριστώ όσο κινούμαι.')+button('Ετοιμασία καταγραφής','arm','primary')):'')+
   button('Ακύρωση','go:'+page))
   document.body.classList.toggle('running',running)
  }
@@ -146,10 +147,7 @@ function status(r){
  $('#live').innerHTML=row('GPS · '+n(r.hz)+' Hz',n(f?.acc)+' m')+
  row('Ταχύτητα',n(f?.v==null?null:f.v*3.6)+' km/h')+
  row('Επιταχυνσιόμετρο',n(r.rate,0)+' Hz')+row('Γυροσκόπιο / Προσανατολισμός',(r.gyro?'✓':'—')+' / '+(r.angle?'✓':'—'))+
- row('GPS + IMU',p==='cal'?(r.calIssue||'Έτοιμο για βαθμονόμηση'):(r.readyIssue||'Έτοιμο'))+
- (['cal','gear'].includes(p)?row('Ακινησία',(p==='cal'?r.calIssue:r.readyIssue)||
-  (p==='gear'&&!r.stationary?'Σταμάτησε το όχημα':!r.aligned?'Στερέωσε το κινητό κατακόρυφα':!r.stable?'Αναμονή σταθεροποίησης':
-   p==='gear'?'Έτοιμο':r.since==null?'Έναρξη…':Date.now()/1000-r.since>=3?'Επιβεβαίωση GPS…':n(Math.max(0,3-Date.now()/1000+r.since))+' s')):'')+
+ row('GPS + IMU',r.readyIssue||(r.armReady||p!=='ready'?'Έτοιμο':'Έλεγχος…'))+
  (!r.lock?'<p>Χωρίς κλείδωμα αφύπνισης. Απενεργοποίησε την αυτόματη αναστολή πριν την εκκίνηση.</p>':'')
  if($('#digits')){
   const v=r.liveRPM()
@@ -157,10 +155,10 @@ function status(r){
  }
  if($('#revs'))$('#revs').textContent='Εύρος εκτίμησης '+[env.from,env.to].map(v=>n(rpm(car,+$('[name=gear]').value,v/3.6),0)).join(' – ')+' RPM'
  const b=$('.primary')
- if(b)b.disabled=p==='check'?false:!r.still
+ if(b)b.disabled=!r.armReady
 }
 async function finish(result,error){
- rec=null;document.body.classList.remove('running')
+ rec=null;showUpdate();document.body.classList.remove('running')
  if(error)return render(heading('STOP','Απόρριψη δοκιμής')+box(esc(error))+button('Επιστροφή','go:'+page))
  const run={...result,car,id:crypto.randomUUID(),date:Date.now(),notes:''}
  runs.unshift(run)
@@ -218,9 +216,8 @@ document.onclick=async ev=>{
   case 'edit':draft={...c};step=0;wizard();break
   case 'new':newCar();break
   case 'back':Object.assign(draft,read($('form')));step--;wizard();break
-  case 'cal':rec.calibrate();break
   case 'arm':
-   if(!$('#safe').checked)return alert('Επιβεβαίωσε τον χώρο δοκιμής.')
+   if(!$('#safe').checked)return alert('Επιβεβαίωσε ότι είσαι σταματημένος σε κλειστή πίστα.')
    env.lock=!!$('#lock')?.checked;env.gear=+$('[name=gear]')?.value||1
    if(env.lock&&rpm(car,env.gear,env.to/3.6)>car.limit)return alert('Το διάστημα ξεπερνά το όριο RPM.')
    rec.arm(car,env);break
@@ -241,11 +238,17 @@ document.onclick=async ev=>{
  }
 }
 addEventListener('beforeinstallprompt',ev=>{ev.preventDefault();install=ev})
+function showUpdate(){
+ const button=$('#app-update')
+ if(button)button.hidden=!pending||!!rec
+}
+$('#app-update')?.addEventListener('click',()=>{if(!rec)location.reload()})
 if('serviceWorker' in navigator){
- const controlled=!!navigator.serviceWorker.controller
+ let controlled=!!navigator.serviceWorker.controller
  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
-  addEventListener('online',()=>reg.update())
-  addEventListener('focus',()=>reg.update())
- }).catch(()=>$('#offline').textContent='Offline μη διαθέσιμο')
- navigator.serviceWorker.addEventListener('controllerchange',()=>{if(controlled)pending=true})
+  addEventListener('online',()=>reg.update().catch(()=>{}))
+  addEventListener('focus',()=>reg.update().catch(()=>{}))
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})})
+ }).catch(()=>{const label=$('#offline');if(label)label.textContent='Offline μη διαθέσιμο'})
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(controlled){pending=true;showUpdate()}controlled=true})
 }

@@ -3,47 +3,81 @@ import assert from 'node:assert/strict'
 import {Recorder} from './sensors.js'
 
 const base=1_800_000_000
-function simulate(samples,{tilt=1,start=4,until=10,imu=true}={}){
- const recorder=new Recorder(()=>{},()=>{})
+const car={weight:900,driver:80,load:20,rot:0,loss:20,cd:0,area:2,crr:0,roll:2000,gears:'3 2 1',final:4,limit:8000}
+const env={pressure:1013.25,temp:15,wind:0,grade:0,gear:3,lock:true,from:36,to:72}
+
+async function fixture(fn,opts={}){
+ const run={...env,...opts}
+ let finish
+ const done=new Promise(resolve=>{finish=resolve})
+ const r=new Recorder(()=>{},(result,error)=>finish({result,error}),run)
+ r.close=()=>{r.closed=true}
  const original=Date.now
- const byTime=new Map(samples.map(([t,v,acc=2])=>[t,{v,acc}]))
- let completedAt=null,allowedWhileWaiting=false
- try{
-  for(let t=0;t<=until;t+=.25){
-   Date.now=()=>(base+t)*1000
-   const gps=byTime.get(t)
-   if(gps)recorder.onGPS({timestamp:(base+t)*1000,coords:{speed:gps.v,accuracy:gps.acc,latitude:38,longitude:21}})
-   if(imu)for(let i=14;i>=0;i--)recorder.motion.push({t:base+t-i/60,x:0,z:0,tilt,spin:0})
-   if(t===start)recorder.calibrate()
-   recorder.tick()
-   if(recorder.phase==='gear'&&completedAt===null){completedAt=t;allowedWhileWaiting=recorder.still}
-  }
- }finally{Date.now=original}
- return {recorder,completedAt,allowedWhileWaiting}
+ const clock=t=>{Date.now=()=>(base+t)*1000}
+ const gps=(t,v,d=0,accuracy=2)=>{
+  clock(t)
+  r.onGPS({timestamp:(base+t)*1000,coords:{speed:v,accuracy,latitude:38+d/111195,longitude:21}})
+ }
+ const motion=(from,to,z=0,tilt=1)=>{
+  for(let i=from*60;i<to*60;i++)
+   r.motion.push({t:base+i/60,x:0,z,tilt,spin:0,turn:0})
+ }
+ const park=({speed=null,d=0,tilt=1}={})=>{
+  for(let t=0;t<=3;t++)gps(t,speed,d*t)
+  motion(1,3,0,tilt)
+  clock(3)
+  r.tick()
+ }
+ try{await fn({r,run,done,clock,gps,motion,park})}finally{Date.now=original}
 }
-const seq=Array.from({length:11},(_,t)=>t)
-test('parked 1 Hz GPS completes calibration, not before three seconds',()=>{
- const {completedAt,recorder}=simulate(seq.map(t=>[t,0]))
- assert.ok(completedAt>=7&&completedAt<=8)
- assert.equal(recorder.still,true)
-})
-test('isolated missing speed does not restart calibration or weaken the arming gate',()=>{
- const {completedAt,allowedWhileWaiting,recorder}=simulate(seq.map(t=>[t,t===5?null:0]))
- assert.equal(completedAt,7)
- assert.equal(allowedWhileWaiting,false)
- assert.equal(recorder.still,true)
-})
-test('occasional delays do not block parked calibration',()=>{
- const {completedAt}=simulate([0,2,4,6,8,10].map(t=>[t,0]))
- assert.equal(completedAt,7)
-})
-test('no, stale or inaccurate GPS never completes calibration',()=>{
- for(const fixes of [[],seq.map(t=>[t,null]),seq.map(t=>[t,-1]),[[0,0],[1,0],[2,0],[3,0]],seq.map(t=>[t,0,50])])
-  assert.equal(simulate(fixes).completedAt,null)
-})
-test('movement interrupts the countdown; tilt and missing IMU prevent completion',()=>{
- const parked=seq.map(t=>[t,0])
- assert.equal(simulate(parked.map(([t])=>[t,t===6?2:0])).completedAt,null)
- assert.equal(simulate(parked,{tilt:5}).completedAt,null)
- assert.equal(simulate(parked,{imu:false}).completedAt,null)
-})
+test('rolling run arms with absent parked speed and measures using only actual readings',()=>fixture(async({r,run,done,gps,motion,park})=>{
+ park()
+ assert.equal(r.phase,'ready')
+ assert.equal(r.arm(car,run),true)
+ gps(4,null)
+ assert.equal(r.phase,'armed')
+ motion(4,13,2)
+ for(let t=5;t<=12;t++){
+  const n=t-5
+  gps(t,8+2*n,8*n+n*n)
+  r.tick()
+ }
+ const {result,error}=await done
+ assert.equal(error,undefined)
+ assert.equal(result.duration,5)
+ assert.ok(result.best.kw>0)
+ assert.ok(r.fixes.every(p=>Number.isFinite(p.v)))
+}))
+test('missing lower speed anchor rejects instead of inventing a launch',()=>fixture(async({r,run,done,gps,park})=>{
+ park()
+ assert.equal(r.arm(car,run),true)
+ gps(4,null)
+ gps(5,12)
+ assert.match((await done).error,/αρχή του διαστήματος/)
+}))
+test('loss of speed once recording begins rejects the run',()=>fixture(async({r,run,done,gps,park})=>{
+ park()
+ assert.equal(r.arm(car,run),true)
+ gps(4,8)
+ gps(5,10,9)
+ assert.equal(r.phase,'record')
+ gps(6,null)
+ assert.match((await done).error,/Απώλεια ταχύτητας/)
+}))
+test('motion, displacement, bad mounting, and stale GPS each block arming',()=>fixture(async({r,run,clock,park})=>{
+ park({speed:1})
+ assert.equal(r.arm(car,run),false)
+ r.fixes=[];r.motion=[];park({d:4})
+ assert.equal(r.arm(car,run),false)
+ r.fixes=[];r.motion=[];park({tilt:6})
+ assert.equal(r.arm(car,run),false)
+ r.fixes=[];r.motion=[];park();clock(7)
+ assert.equal(r.arm(car,run),false)
+}))
+test('standing-start mode does not treat unknown speed as zero',()=>fixture(async({r,run,park})=>{
+ park()
+ assert.equal(r.arm(car,run),false)
+ assert.match(r.readyIssue,/εκκίνηση από 0/)
+ r.fixes=[];r.motion=[];park({speed:0})
+ assert.equal(r.arm(car,run),true)
+},{from:0,perf:true}))
