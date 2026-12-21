@@ -30,23 +30,55 @@ export function slope(fixes,distance){
   if(err>.01||Math.abs(b)>.12||mean(y.map((h,i)=>(h-my-b*(x[i]-mx))**2))>1)return null
   return b*100
 }
+const motionIssue=m=>m.turn>10?'Μεταβολή κλίσης της βάσης':
+  m.spin>24?'Γρήγορη περιστροφή του κινητού':
+  Math.abs(m.x)>3?'Έντονη πλάγια επιτάχυνση':
+  Math.abs(m.z)>16?'Έντονο διαμήκες χτύπημα':''
+function cleanMotion(samples){
+  const flags=samples.map(motionIssue), recent=[]
+  let cleaned=0, accumulated=0
+  const out=samples.slice()
+  for(let i=0;i<samples.length;){
+    if(!flags[i]){i++;continue}
+    const start=i
+    while(i<samples.length&&flags[i])i++
+    const first=samples[start],last=samples[i-1],prev=samples[start-1],next=samples[i]
+    const before=prev?first.t-prev.t:next?next.t-last.t:0
+    const after=next?next.t-last.t:before
+    const span=last.t-first.t+(before+after)/2
+    const label=flags[i-1]
+    check(span>0&&span<=.08&&(prev||next)&&before<.15&&after<.15,
+      label+' ('+Math.round(span*1000)+' ms)')
+    while(recent.length&&first.t-recent[0].t>1)accumulated-=recent.shift().span
+    accumulated+=span
+    check(accumulated<=.12,label+' (επαναλαμβανόμενα δείγματα)')
+    recent.push({t:first.t,span})
+    for(let j=start;j<i;j++){
+      const left=prev||next,right=next||prev
+      const w=prev&&next?(samples[j].t-prev.t)/(next.t-prev.t):0
+      out[j]={...samples[j],x:left.x+(right.x-left.x)*w,z:left.z+(right.z-left.z)*w}
+      cleaned++
+    }
+  }
+  return {out,cleaned}
+}
 // Complementary filter: integrate longitudinal IMU between GPS anchors.
 // Distribute endpoint residual over the interval to remove slow bias.
 export function fuse(fixes,motion){
   check(fixes.length>=4,'Λίγα δείγματα GPS')
   const points=[],errors=[]
+  const {out:usable,cleaned}=cleanMotion(motion.filter(m=>m.t>=fixes[0].t&&m.t<fixes.at(-1).t))
   let distance=0,sign=0
   for(let i=1;i<fixes.length;i++){
     const p=fixes[i-1],q=fixes[i],dt=q.t-p.t
     check(dt>0&&dt<=1.65&&[p,q].every(f=>f.acc>0&&f.acc<=18&&Number.isFinite(f.v)&&f.v>=0),'Κενό ή χαμηλή ακρίβεια GPS')
-    const samples=motion.filter(m=>m.t>=p.t&&m.t<q.t)
+    const samples=usable.filter(m=>m.t>=p.t&&m.t<q.t)
     check(samples.length>=dt*12,'Ανεπαρκές δείγμα κίνησης')
     const avg=samples.reduce((sum,m,j)=>sum+m.z*((samples[j+1]?.t??q.t)-(j?m.t:p.t)),0)/dt
     const gps=(q.v-p.v)/dt
     if(!sign&&Math.abs(avg)>.35&&Math.abs(gps)>.35)sign=Math.sign(avg*gps)
     const s=sign||1
     errors.push(Math.abs(gps-s*avg))
-    check(!samples.some(m=>m.spin>24||m.turn>10||Math.abs(m.x)>3||Math.abs(m.z)>16),'Στροφή, κραδασμός ή μετακίνηση βάσης')
     let v=p.v
     for(let j=0;j<samples.length;j++){
       const m=samples[j],t=j?m.t:p.t,h=(samples[j+1]?.t??q.t)-t
@@ -63,7 +95,7 @@ export function fuse(fixes,motion){
   points.push({t:last.t,v:last.v,a:points.at(-1).a,d:distance})
   const error=Math.sqrt(mean(errors.map(x=>x*x)))
   check(sign&&error<1.25&&Math.max(...errors)<2.7,'Ασυμφωνία GPS και επιταχυνσιόμετρου')
-  return {points,error,distance}
+  return {points,error,distance,cleaned}
 }
 function crossing(points,k,value){
   const i=points.findIndex(p=>p[k]>=value)
@@ -72,11 +104,11 @@ function crossing(points,k,value){
   return p.t+(q.t-p.t)*(value-p[k])/(q[k]-p[k])
 }
 export function analyze(c,env,fixes,motion){
-  const {points,error,distance}=fuse(fixes,motion)
+  const {points,error,distance,cleaned}=fuse(fixes,motion)
   const auto=slope(fixes,distance)
   const e={...env,grade:env.auto&&auto!=null?auto:env.grade,estimatedGrade:env.auto&&auto!=null}
   const hz=(fixes.length-1)/(fixes.at(-1).t-fixes[0].t)
-  const quality=error<.45&&hz>=4&&fixes.every(p=>p.acc<=6)?'Υψηλή':'Μέτρια'
+  const quality=!cleaned&&error<.45&&hz>=4&&fixes.every(p=>p.acc<=6)?'Υψηλή':'Μέτρια'
   let start
   if(e.from===0){
     check(fixes[0].v<.5,'Απουσιάζει ακίνητη εκκίνηση')
@@ -88,7 +120,7 @@ export function analyze(c,env,fixes,motion){
   const end=e.metres?crossing(points,'d',origin.d+e.metres):crossing(points,'v',e.to/3.6)
   const duration=end-start
   check(duration>0,'Μη έγκυρο διάστημα')
-  const result={e,quality,duration,hz,error,secondsError:1/hz}
+  const result={e,quality,duration,hz,error,filteredImu:cleaned,secondsError:1/hz}
   if(e.perf)return result
   check(duration>=3&&fixes.filter(p=>p.t>=start&&p.t<=end).length>=3,'Πολύ σύντομο πέρασμα για τη συχνότητα GPS')
   const data=points.filter(p=>p.t>=start&&p.t<=end)

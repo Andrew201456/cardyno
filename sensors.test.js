@@ -18,12 +18,14 @@ async function fixture(fn,opts={}){
   clock(t)
   r.onGPS({timestamp:(base+t)*1000,coords:{speed:v,accuracy,latitude:38+d/111195,longitude:21}})
  }
- const motion=(from,to,z=0,tilt=0,spin=0)=>{
+ const motion=(from,to,z=0,tilt=0,spin=0,jolt=false)=>{
   const a={x:0,y:-z*Math.sin(tilt),z:z*Math.cos(tilt)}
   const g={x:0,y:9.81*Math.cos(tilt),z:9.81*Math.sin(tilt)}
-  for(let i=from*60;i<to*60;i++)
-   r.onMotion({timeStamp:(base+i/60)*1000,acceleration:a,
-    accelerationIncludingGravity:{x:a.x+g.x,y:a.y+g.y,z:a.z+g.z},rotationRate:{alpha:0,beta:spin,gamma:0}})
+  for(let i=from*60;i<to*60;i++){
+   const spike=jolt&&i===420?8:0
+   r.onMotion({timeStamp:(base+i/60)*1000,acceleration:{...a,x:spike},
+    accelerationIncludingGravity:{x:spike+g.x,y:a.y+g.y,z:a.z+g.z},rotationRate:{alpha:0,beta:spin,gamma:0}})
+  }
  }
  const park=({speed=null,d=0,tilt=0,spin=0}={})=>{
   for(let t=0;t<=3;t++)gps(t,speed,d*t)
@@ -39,7 +41,7 @@ for(const tilt of [0,Math.PI*.3,Math.PI*.5])test('full rolling run without parke
  assert.equal(r.arm(car,run),true)
  gps(4,null)
  assert.equal(r.phase,'armed')
- motion(4,13,2,tilt)
+ motion(4,13,2,tilt,0,true)
  for(let t=5;t<=12;t++){
   const n=t-5
   gps(t,8+2*n,8*n+n*n)
@@ -49,6 +51,7 @@ for(const tilt of [0,Math.PI*.3,Math.PI*.5])test('full rolling run without parke
  assert.equal(error,undefined)
  assert.equal(result.duration,5)
  assert.ok(result.best.kw>0)
+ assert.equal(result.filteredImu,1)
  assert.ok(r.fixes.every(p=>Number.isFinite(p.v)))
 }))
 test('missing lower speed anchor rejects instead of inventing a launch',()=>fixture(async({r,run,done,gps,park})=>{

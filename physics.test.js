@@ -48,3 +48,25 @@ test('grade needs accurate altitude and baseline',()=>{
  assert.equal(slope(f,400),null)
  close(slope(f.map(p=>({...p,alt:10+.4*p.t,vert:1})),400),2)
 })
+
+test('one jolted IMU sample is cleaned without fabricating a run',()=>{
+ const [f,m]=data()
+ m[100]={...m[100],x:6,z:24,spin:40}
+ const result=analyze(c,e,f,m)
+ assert.equal(result.filteredImu,1)
+ assert.equal(result.quality,'Μέτρια')
+ close(result.duration,5)
+ close(result.best.kw,50)
+})
+test('lasting tilt, rotation and lateral acceleration have distinct rejection reasons',()=>{
+ for(const [key,value,label] of [['turn',12,/κλίσης/],['spin',30,/περιστροφή/],['x',4,/πλάγια/]]){
+  const [f,m]=data()
+  for(let i=100;i<120;i++)m[i][key]=value
+  assert.throws(()=>analyze(c,e,f,m),label)
+ }
+})
+test('recurring brief vibrations are not smoothed into a valid run',()=>{
+ const [f,m]=data()
+ for(let i=100;i<134;i+=5)m[i].x=5
+ assert.throws(()=>analyze(c,e,f,m),/επαναλαμβανόμενα/)
+})

@@ -10,6 +10,8 @@ const sub=(a,b)=>a.map((n,i)=>n-b[i])
 const norm=a=>Math.hypot(...a)
 const unit=a=>a.map(n=>n/norm(a))
 const average=arrays=>[0,1,2].map(i=>mean(arrays.map(a=>a[i])))
+const medianVector=arrays=>[0,1,2].map(i=>arrays.map(a=>a[i]).sort((a,b)=>a-b)[Math.floor(arrays.length/2)])
+const angleFromGravity=(a,g)=>a&&norm(a)>0?Math.acos(Math.max(-1,Math.min(1,dot(a,g)/norm(a))))*180/Math.PI:0
 const horizontal=(a,g)=>sub(a,g.map(n=>n*dot(a,g)))
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
 
@@ -22,14 +24,14 @@ function projectMotion(fixes,motion,g,bias){
     if(!pairOK(p,q)||Math.abs(q.v-p.v)/dt<=.35)continue
     const points=motion.filter(m=>m.t>=p.t&&m.t<q.t)
     if(points.length<dt*12)continue
-    const a=horizontal(sub(average(points.map(m=>m.a)),bias),g)
+    const a=horizontal(sub(medianVector(points.map(m=>m.a)),bias),g)
     if(norm(a)>.35)forward=unit(a.map(v=>v*Math.sign(q.v-p.v)))
   }
   if(!forward)throw Error('Δεν βρέθηκε σταθερή κατεύθυνση επιτάχυνσης από GPS και αισθητήρες')
   const lateral=cross(g,forward)
   return motion.map(m=>{
     const a=sub(m.a,bias)
-    return {...m,z:dot(a,forward),x:dot(a,lateral)}
+    return {...m,turn:angleFromGravity(m.g,g),z:dot(a,forward),x:dot(a,lateral)}
   })
 }
 export class Recorder{
@@ -62,8 +64,7 @@ export class Recorder{
     const t=stamp(ev.timeStamp)
     if(t<=this.motion.at(-1)?.t)return
     const gyro=[r?.alpha,r?.beta,r?.gamma].every(Number.isFinite)
-    const turn=this.base&&this.angle?Math.max(Math.abs(this.angle.b-this.base.b),Math.abs(this.angle.r-this.base.r)):0
-    this.motion.push({t,a:accel,g:withGravity.every(Number.isFinite)?sub(withGravity,accel):null,spin:gyro?Math.hypot(r.alpha,r.beta,r.gamma):null,turn})
+    this.motion.push({t,a:accel,g:withGravity.every(Number.isFinite)?sub(withGravity,accel):null,spin:gyro?Math.hypot(r.alpha,r.beta,r.gamma):null})
     if(this.phase!=='record'&&this.motion.length>2400)this.motion.splice(0,600)
   }
   onGPS=pos=>{
@@ -136,7 +137,7 @@ export class Recorder{
   arm(c,e){
     this.tick()
     if(!this.armReady)return false
-    this.gravity=this.gravityReady;this.bias=average(this.restMotion.map(p=>p.a));this.base=this.angle
+    this.gravity=this.gravityReady;this.bias=average(this.restMotion.map(p=>p.a))
     this.car=c;this.env=e;this.armedAt=now();this.phase='armed'
     globalThis.navigator?.vibrate?.(80)
     this.update(this)
