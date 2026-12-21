@@ -147,7 +147,7 @@ function status(r){
  row('Ταχύτητα',n(f?.v==null?null:f.v*3.6)+' km/h')+
  row('Επιταχυνσιόμετρο',n(r.rate,0)+' Hz')+row('Γυροσκόπιο / Προσανατολισμός',(r.gyro?'✓':'—')+' / '+(r.angle?'✓':'—'))+
  row('GPS + IMU',r.good?'Έτοιμο':'Αναμονή')+
- (p==='cal'?row('Ακινησία',r.still?n(Math.max(0,3-Date.now()/1000+r.since))+' s':'Περίμενε…'):'')+
+ (['check','cal','gear'].includes(p)?row('Ακινησία',!r.good?'Αναμονή αισθητήρων':!r.stationary?'Σταμάτησε το όχημα':!r.aligned?'Στερέωσε το κινητό κατακόρυφα':!r.stable?'Αναμονή σταθεροποίησης':p==='cal'?n(Math.max(0,3-Date.now()/1000+r.since))+' s':'Έτοιμο'):'')+
  (!r.good?'<p>Απαιτούνται ταχύτητα GPS, ακρίβεια ≤18 m, κίνηση ≥15 Hz και γυροσκόπιο ή προσανατολισμός. Αν λείπουν, έλεγξε δικαιώματα και συμβατότητα.</p>':'')+
  (!r.lock?'<p>Χωρίς κλείδωμα αφύπνισης. Απενεργοποίησε την αυτόματη αναστολή πριν την εκκίνηση.</p>':'')
  if($('#digits')){
@@ -156,7 +156,7 @@ function status(r){
  }
  if($('#revs'))$('#revs').textContent='Εύρος εκτίμησης '+[env.from,env.to].map(v=>n(rpm(car,+$('[name=gear]').value,v/3.6),0)).join(' – ')+' RPM'
  const b=$('.primary')
- if(b)b.disabled=!r.still
+ if(b)b.disabled=p==='check'?!r.good:!r.still
 }
 async function finish(result,error){
  rec=null;document.body.classList.remove('running')
